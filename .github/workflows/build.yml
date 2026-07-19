@@ -1,0 +1,83 @@
+name: Flutter Build From Zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "Tipe build"
+        required: true
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+      source_url:
+        description: "URL API GitHub Release asset (zip) yang akan di-build"
+        required: true
+
+jobs:
+  build:
+    name: Build APK (${{ github.event.inputs.build_type }})
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Download source zip
+        run: |
+          curl -L \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/octet-stream" \
+            "${{ github.event.inputs.source_url }}" \
+            -o source.zip
+
+      - name: Ekstrak source zip
+        run: |
+          mkdir -p project
+          unzip -q source.zip -d project
+          PROJECT_DIR=$(find project -maxdepth 4 -name pubspec.yaml -exec dirname {} \; | head -n1)
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Tidak ketemu pubspec.yaml di dalam zip!"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Ambil dependencies
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter pub get
+
+      - name: Build APK Debug
+        if: ${{ github.event.inputs.build_type == 'debug' }}
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter build apk --debug
+
+      - name: Build APK Release
+        if: ${{ github.event.inputs.build_type == 'release' }}
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: flutter build apk --release
+
+      - name: Tentukan path APK
+        id: apk
+        run: |
+          if [ "${{ github.event.inputs.build_type }}" = "debug" ]; then
+            echo "path=${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-debug.apk" >> "$GITHUB_OUTPUT"
+          else
+            echo "path=${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload artifact APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ github.event.inputs.build_type }}
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 1
